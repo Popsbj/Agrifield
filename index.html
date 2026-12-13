@@ -1,0 +1,778 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2a">
+<title>Field Irrigation Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operator panel for one small irrigated field
+   IDEA a plant-room mimic panel (SCADA): the real water path drawn live, controls beside it
+   PICTURE mains -> fill pump -> tank -> irrigation pump -> field, pipes flow when pumps run
+   COLOUR field green ground band, water blue, soil brown, amber for alarms
+   TYPE Barlow Condensed for figures and titles + Barlow text
+   LAYOUT laptop: mimic (wide) beside the control column; phone: status, mimic, controls, readings */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f6f3,#0c1410);--card:light-dark(#ffffff,#132019);--ink:light-dark(#12201a,#e3ece6);--mute:light-dark(#5b6b62,#93a69a);
+--rule:light-dark(#dfe6e1,#22332a);--band:light-dark(#0f3d2a,#0a2a1d);--bandink:#eaf5ee;
+--water:light-dark(#1f7ae0,#4ea1ff);--waterlt:light-dark(#cfe4fb,#163654);--soil:light-dark(#7a5230,#9a6a42);
+--green:light-dark(#2f8f4e,#5cc37f);--amber:light-dark(#d9600f,#ff9a4d);--red:light-dark(#c92a2a,#ff6b6b);
+--ok:light-dark(#2f9e44,#69db7c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit}
+.wrap{max-width:1280px;margin:0 auto;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+header{background:var(--band);color:var(--bandink);padding-top:calc(env(safe-area-inset-top,0px) + 14px);padding-bottom:14px}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.top h1{font:700 clamp(24px,3.2vw,34px)/1.05 "Barlow Condensed",sans-serif;letter-spacing:-.01em;margin:0}
+.top .sub{font-size:14px;opacity:.75}
+.grow{flex:1}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.12);font-weight:600;font-size:14px;white-space:nowrap}
+.chip i{width:10px;height:10px;border-radius:50%;background:#adb5bd}
+.chip.on i{background:#51cf66;box-shadow:0 0 0 4px rgba(81,207,102,.25)}
+.chip.stale i{background:#fcc419}.chip.off i{background:#ff6b6b}
+.iconbtn{background:rgba(255,255,255,.12);border:0;border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer;font-weight:600}
+.iconbtn:hover{background:rgba(255,255,255,.22)}
+.alarm{display:none;margin-top:14px;background:var(--amber);color:#fff;border-radius:12px;padding:12px 14px;gap:12px;align-items:center;flex-wrap:wrap}
+.alarm.show{display:flex}.alarm.crit{background:var(--red)}
+.alarm ul{margin:0;padding-left:18px;flex:1}
+.alarm button{background:#fff;color:#111;border:0;border-radius:10px;min-height:44px;padding:0 16px;font-weight:700;cursor:pointer}
+main{padding-block:18px 40px}
+.grid{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:18px;align-items:stretch}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:16px;padding:16px}
+.card h2{font:700 20px/1.1 "Barlow Condensed",sans-serif;margin:0 0 10px;letter-spacing:.005em}
+.mimic{display:flex;flex-direction:column}
+.mscroll{flex:1;display:flex;align-items:center;overflow-x:auto;margin-top:6px}
+.mimic svg{display:block;width:100%;min-width:560px;height:auto}
+.headline b{display:block;font:700 clamp(26px,3vw,34px)/1.05 "Barlow Condensed",sans-serif;letter-spacing:-.01em}
+.headline span{display:block;color:var(--mute);font-size:15px;margin-top:4px}
+.headline.dry b{color:var(--amber)}.headline.wet b{color:var(--green)}.headline.run b{color:var(--water)}.headline.bad b{color:var(--red)}
+.swipe{display:none;font-size:13px;color:var(--mute);margin:4px 0 0}
+.mimic text{font-family:"Barlow Condensed",sans-serif;fill:var(--ink)}
+.pipe{fill:none;stroke:var(--waterlt);stroke-width:10;stroke-linecap:round;stroke-linejoin:round}
+.flow{fill:none;stroke:var(--water);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:10 12;opacity:0}
+.flow.on{opacity:1;animation:flow .9s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-22}}
+.imp{transform-box:fill-box;transform-origin:center}
+.pump.on .imp{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.drop{opacity:0}.drip.on .drop{animation:drop 1.2s ease-in infinite}
+@keyframes drop{0%{opacity:0;transform:translateY(0)}20%{opacity:1}100%{opacity:0;transform:translateY(18px)}}
+.ctrl section{padding:14px 0;border-top:1px solid var(--rule)}
+.ctrl section:first-of-type{border-top:0;padding-top:0}
+.ctrl h3{margin:0 0 8px;font:700 17px/1.2 "Barlow Condensed",sans-serif;display:flex;align-items:center;gap:8px}
+.state{margin-left:auto;font:600 14px Barlow,sans-serif;color:var(--mute)}
+.state b{color:var(--ink)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:light-dark(#eef2ef,#0f1a14);border-radius:12px;padding:4px;gap:4px}
+.seg button{border:0;background:transparent;border-radius:9px;min-height:44px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.15);color:var(--green)}
+.big{width:100%;margin-top:10px;border:0;border-radius:12px;min-height:56px;font:700 20px "Barlow Condensed",sans-serif;cursor:pointer;color:#fff;background:var(--green);display:flex;align-items:center;justify-content:center;gap:10px}
+.big.stop{background:var(--red)}
+.big:disabled,.seg button:disabled{opacity:.5;cursor:not-allowed}
+.big .spin,.seg .spin{width:16px;height:16px;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;display:none}
+.pending .spin{display:inline-block}
+.hint{font-size:13.5px;color:var(--mute);margin:8px 0 0}
+.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.meta div{background:light-dark(#f4f6f3,#0f1a14);border-radius:10px;padding:8px 10px}
+.meta span{display:block;font-size:12.5px;color:var(--mute)}
+.meta b{font:700 19px "Barlow Condensed",sans-serif;white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:12px;margin-top:18px}
+.tile{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:12px 14px}
+.tile span{font-size:13.5px;color:var(--mute);display:block}
+.tile b{font:700 clamp(28px,3vw,36px)/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.tile small{font-size:13px;color:var(--mute);display:block;margin-top:2px}
+.tile .bar{height:8px;border-radius:4px;background:light-dark(#e9ecef,#1f2d25);margin-top:8px;position:relative;overflow:visible}
+.tile .bar i{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--water)}
+.tile .bar em{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);opacity:.55}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+.chead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.chead h2{margin:0}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13.5px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.fig{position:relative;height:240px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{font-family:Barlow,sans-serif;font-size:12.5px;fill:var(--mute)}
+.range{margin-left:auto}
+.range button{border:1px solid var(--rule);background:var(--card);border-radius:8px;min-height:34px;padding:0 10px;cursor:pointer;font-weight:600;font-size:14px}
+.range button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.bottom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:18px;margin-top:18px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:7px 4px;border-bottom:1px solid var(--rule)}
+td:last-child{text-align:right;font-weight:600;white-space:nowrap}
+.log{max-height:290px;overflow:auto;font-size:14.5px}
+.log div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--rule)}
+.log time{color:var(--mute);font-variant-numeric:tabular-nums}
+.log .w{color:var(--amber)}.log .e{color:var(--red)}.log .c{color:var(--water)}
+.empty{color:var(--mute);font-size:14.5px}
+dialog{border:0;border-radius:16px;padding:0;max-width:min(520px,calc(100vw - 32px));width:100%;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog form{padding:20px}
+dialog h2{margin:0 0 6px;font:700 24px "Barlow Condensed",sans-serif}
+label{display:block;font-size:14px;font-weight:600;margin-top:12px}
+input{width:100%;font:16px Barlow,sans-serif;padding:10px 12px;border:1.5px solid var(--rule);border-radius:10px;background:var(--bg);color:var(--ink);margin-top:4px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dlgbtns{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.dlgbtns button{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--rule);background:var(--card);font-weight:700;cursor:pointer}
+.dlgbtns .primary{background:var(--green);color:#fff;border-color:var(--green)}
+.demo{display:none;margin-top:12px;color:var(--ink);background:light-dark(#fff4e6,#2b1d0e);border:1px solid light-dark(#ffd8a8,#5c3d1a);border-radius:12px;padding:10px 14px;font-size:14.5px}
+.demo.show{display:block}
+footer{color:var(--mute);font-size:13.5px;padding-bottom:28px}
+@media(max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}.charts{grid-template-columns:minmax(0,1fr)}.bottom{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.top .sub{display:none}.fig{height:210px}.swipe{display:block}.meta b{font-size:17px}.top h1{font-size:24px}}
+@media(prefers-reduced-motion:reduce){.flow.on,.pump.on .imp,.drip.on .drop,.spin{animation:none!important}}
+</style>
+<script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1 id="title">Field 1 · Irrigation</h1>
+        <div class="sub" id="sub">ESP32 controller over MQTT</div>
+      </div>
+      <div class="grow"></div>
+      <span class="chip" id="chip"><i></i><span id="chipText">Connecting…</span></span>
+      <button class="iconbtn" id="btnSettings" type="button">Settings</button>
+    </div>
+    <div class="alarm" id="alarm" role="alert">
+      <strong>Alarm</strong>
+      <ul id="alarmList"></ul>
+      <button type="button" id="btnAck">Silence buzzer</button>
+    </div>
+    <div class="demo" id="demoNote">Demo mode: the values are simulated and the buttons act on the simulation. Turn it off in Settings to control the real field.</div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="grid">
+    <div class="card mimic">
+      <div class="headline" id="hlBox"><b id="hl">Connecting…</b><span id="hlSub">Waiting for the first data from the controller</span></div>
+      <div class="mscroll"><svg id="mimic" viewBox="0 0 900 430" role="img" aria-label="Live diagram: mains water, fill pump, tank, irrigation pump and field">
+        <defs>
+          <linearGradient id="wg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa9f0"/><stop offset="1" stop-color="#1f6fc9"/></linearGradient>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e7f3ff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+          <clipPath id="tankClip"><rect x="322" y="122" width="156" height="236" rx="10"/></clipPath>
+        </defs>
+        <!-- pipes (background) -->
+        <path class="pipe" d="M150 330 H210"/>
+        <path class="pipe" d="M262 330 H280 V92 H400 V122"/>
+        <path class="pipe" d="M478 340 H560"/>
+        <path class="pipe" d="M612 340 H640 V250 H852"/>
+        <!-- flow overlays -->
+        <path class="flow" id="flowFill" d="M150 330 H210 M262 330 H280 V92 H400 V122"/>
+        <path class="flow" id="flowIrr" d="M478 340 H560 M612 340 H640 V250 H852"/>
+        <!-- mains reservoir -->
+        <g>
+          <ellipse cx="90" cy="250" rx="62" ry="14" fill="var(--waterlt)" stroke="var(--water)" stroke-width="2"/>
+          <path d="M28 250 V352 A62 14 0 0 0 152 352 V250" fill="var(--waterlt)" stroke="var(--water)" stroke-width="2"/>
+          <path d="M30 280 V352 A60 13 0 0 0 150 352 V280 A60 13 0 0 1 30 280Z" fill="url(#wg)" opacity=".9"/>
+          <text x="90" y="398" text-anchor="middle" font-size="19" font-weight="700">Mains water</text>
+          <text x="90" y="418" text-anchor="middle" font-size="15" fill="var(--mute)" style="fill:var(--mute)">supply</text>
+        </g>
+        <!-- fill pump M2 -->
+        <g class="pump" id="pumpFill">
+          <circle cx="236" cy="330" r="26" fill="var(--card)" stroke="var(--ink)" stroke-width="2.5"/>
+          <g class="imp"><path d="M236 312 L242 330 L236 348 L230 330Z M218 330 L236 324 L254 330 L236 336Z" fill="var(--water)"/></g>
+          <circle cx="236" cy="330" r="4" fill="var(--ink)"/>
+          <text x="236" y="380" text-anchor="middle" font-size="18" font-weight="700">Fill pump</text>
+          <text x="236" y="400" text-anchor="middle" font-size="16" id="mFillTxt" style="fill:var(--mute)">OFF</text>
+        </g>
+        <!-- tank -->
+        <g>
+          <rect x="320" y="120" width="160" height="240" rx="12" fill="var(--card)" stroke="var(--ink)" stroke-width="2.5"/>
+          <g clip-path="url(#tankClip)">
+            <rect id="tankWater" x="322" y="200" width="156" height="160" fill="url(#wg)" opacity=".9"/>
+            <path id="tankWave" d="M322 200 q19.5 -7 39 0 t39 0 t39 0 t39 0" fill="none" stroke="#9cd0ff" stroke-width="2.5"/>
+          </g>
+          <line x1="312" y1="150" x2="490" y2="150" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6 5"/>
+          <circle id="topDot" cx="490" cy="150" r="7" fill="var(--amber)"/>
+          <text x="498" y="146" font-size="15" style="fill:var(--mute)">top</text>
+          <text x="498" y="164" font-size="15" style="fill:var(--mute)">detector</text>
+          <text x="400" y="392" text-anchor="middle" font-size="19" font-weight="700">Tank</text>
+          <text x="400" y="414" text-anchor="middle" font-size="17" font-weight="700" id="mTankTxt">–</text>
+        </g>
+        <!-- irrigation pump M1 -->
+        <g class="pump" id="pumpIrr">
+          <circle cx="586" cy="340" r="26" fill="var(--card)" stroke="var(--ink)" stroke-width="2.5"/>
+          <g class="imp"><path d="M586 322 L592 340 L586 358 L580 340Z M568 340 L586 334 L604 340 L586 346Z" fill="var(--water)"/></g>
+          <circle cx="586" cy="340" r="4" fill="var(--ink)"/>
+          <text x="586" y="392" text-anchor="middle" font-size="18" font-weight="700">Irrigation pump</text>
+          <text x="586" y="412" text-anchor="middle" font-size="16" id="mIrrTxt" style="fill:var(--mute)">OFF</text>
+        </g>
+        <!-- field -->
+        <g>
+          <rect x="650" y="262" width="230" height="96" rx="8" id="soilRect" fill="#8a5d36" stroke="#4a2f19" stroke-width="2"/>
+          <g id="plants"></g>
+          <g class="drip" id="drip">
+            <circle class="drop" cx="700" cy="256" r="3.5" fill="var(--water)"/>
+            <circle class="drop" cx="760" cy="256" r="3.5" fill="var(--water)" style="animation-delay:.4s"/>
+            <circle class="drop" cx="820" cy="256" r="3.5" fill="var(--water)" style="animation-delay:.8s"/>
+          </g>
+          <text x="765" y="392" text-anchor="middle" font-size="19" font-weight="700">Field</text>
+          <text x="765" y="414" text-anchor="middle" font-size="17" font-weight="700" id="mSoilTxt">–</text>
+        </g>
+        <!-- weather -->
+        <g id="weather" transform="translate(770 70)"></g>
+        <text x="770" y="150" text-anchor="middle" font-size="16" id="mWxTxt" style="fill:var(--mute)">–</text>
+      </svg></div>
+      <p class="swipe">Slide the diagram sideways to see the mains supply and the fill pump on the left.</p>
+    </div>
+
+    <div class="card ctrl">
+      <h2>Controls</h2>
+      <section>
+        <h3>Irrigation <span class="state" id="irrState">–</span></h3>
+        <div class="seg" id="segMode">
+          <button type="button" data-cmd="AUTO" aria-pressed="false"><span class="spin"></span>Automatic</button>
+          <button type="button" data-cmd="MANUAL" aria-pressed="false"><span class="spin"></span>Manual</button>
+        </div>
+        <button class="big" type="button" id="btnPump"><span class="spin"></span><span id="btnPumpTxt">Start watering</span></button>
+        <p class="hint" id="pumpHint">In automatic mode the controller starts watering below the start threshold and stops above the stop threshold. Starting or stopping by hand switches it to manual.</p>
+      </section>
+      <section>
+        <h3>Tank filling <span class="state" id="fillState">–</span></h3>
+        <div class="seg" id="segFill">
+          <button type="button" data-cmd="FILL_AUTO" aria-pressed="false"><span class="spin"></span>Automatic</button>
+          <button type="button" data-cmd="FILL_ON" aria-pressed="false"><span class="spin"></span>Fill now</button>
+          <button type="button" data-cmd="FILL_OFF" aria-pressed="false"><span class="spin"></span>Off</button>
+        </div>
+        <p class="hint">Automatic fills whenever the water is below the top detector and stops when it reaches it.</p>
+      </section>
+      <section>
+        <div class="meta">
+          <div><span>Watering time</span><b id="mRun">–</b></div>
+          <div><span>Cooldown left</span><b id="mCool">–</b></div>
+          <div><span>Waterings</span><b id="mCount">–</b></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles">
+    <div class="tile"><span>Soil moisture</span><b id="tSoil">–</b><div class="bar"><i id="tSoilBar" style="width:0"></i><em id="tStart"></em><em id="tStop"></em></div><small id="tSoilSub">start / stop thresholds</small></div>
+    <div class="tile"><span>Soil temperature</span><b id="tSoilT">–</b><small>DS18B20 probe</small></div>
+    <div class="tile"><span>Air temperature</span><b id="tAirT">–</b><small id="tAirSub">DHT22</small></div>
+    <div class="tile"><span>Air humidity</span><b id="tRh">–</b><small>relative humidity</small></div>
+    <div class="tile"><span>Light</span><b id="tLux">–</b><small id="tLuxSub">photoresistor, approx.</small></div>
+    <div class="tile"><span>Rain</span><b id="tRain">–</b><small id="tRainSub">rain plate wetness</small></div>
+  </div>
+
+  <div class="charts">
+    <div class="card">
+      <div class="chead"><h2>Soil moisture</h2>
+        <div class="legend"><span><i style="background:var(--water)"></i>moisture %</span><span><i style="background:var(--green);height:8px;opacity:.35"></i>pump on</span></div>
+        <div class="range" id="range"><button type="button" data-h="1" aria-pressed="false">1 h</button> <button type="button" data-h="6" aria-pressed="true">6 h</button> <button type="button" data-h="24" aria-pressed="false">24 h</button></div>
+      </div>
+      <div class="fig" id="chartSoil"></div>
+    </div>
+    <div class="card">
+      <div class="chead"><h2>Temperatures</h2>
+        <div class="legend"><span><i style="background:var(--amber)"></i>air</span><span><i style="background:var(--soil)"></i>soil</span><span><i style="background:var(--water);opacity:.6"></i>humidity (right axis)</span></div>
+      </div>
+      <div class="fig" id="chartTemp"></div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="card">
+      <h2>Controller</h2>
+      <table><tbody id="sysTable"></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Events</h2>
+      <div class="log" id="log"><p class="empty">Nothing yet. Events appear here as the controller reports them.</p></div>
+    </div>
+  </div>
+</main>
+
+<footer class="wrap" id="foot">History is kept in this browser only, one point per minute, while the page is open.</footer>
+
+<dialog id="dlg">
+  <form method="dialog" id="frm">
+    <h2>Connection settings</h2>
+    <p class="hint" style="margin-top:0">These must match menuconfig on the ESP32. The browser connects through MQTT over WebSocket.</p>
+    <label for="sUrl">Broker WebSocket address</label>
+    <input id="sUrl" placeholder="wss://broker.hivemq.com:8884/mqtt" autocomplete="off">
+    <label for="sBase">Topic base</label>
+    <input id="sBase" placeholder="irrigation/field1" autocomplete="off">
+    <div class="row2">
+      <div><label for="sUser">Username</label><input id="sUser" autocomplete="off"></div>
+      <div><label for="sPass">Password</label><input id="sPass" type="password" autocomplete="off"></div>
+    </div>
+    <div class="row2">
+      <div><label for="sStart">Start watering below (%)</label><input id="sStart" type="number" min="0" max="100"></div>
+      <div><label for="sStop">Stop watering above (%)</label><input id="sStop" type="number" min="0" max="100"></div>
+    </div>
+    <label for="sName">Field name</label>
+    <input id="sName" placeholder="Field 1">
+    <label style="display:flex;gap:10px;align-items:center;margin-top:16px"><input id="sDemo" type="checkbox" style="width:auto;margin:0"> Demo mode (simulated field, no broker)</label>
+    <div class="dlgbtns">
+      <button type="button" id="btnClear">Clear history</button>
+      <button value="cancel">Cancel</button>
+      <button class="primary" id="btnSave" value="save">Save and connect</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+{
+/* ------------------------------------------------------------ settings */
+const DEF = {url:'wss://broker.hivemq.com:8884/mqtt', base:'irrigation/field1', user:'', pass:'', start:30, stop:45, name:'Field 1', demo:false};
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+let cfg = Object.assign({}, DEF, store.get('irr-cfg', {}));
+const $ = id => document.getElementById(id);
+
+/* ------------------------------------------------------------ state */
+let T = null;          // last telemetry
+let lastRx = 0;        // ms
+let online = null;     // device status from the status topic
+let client = null, brokerUp = false;
+let hist = store.get('irr-hist-' + cfg.base, []);   // [t, soil, soilT, airT, rh, lux, tank, rain, pump, fill]
+let rangeH = 6;
+const pending = {};    // cmd -> {t, check}
+
+/* ------------------------------------------------------------ helpers */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
+const fmt = (v, d = 0, u = '') => num(v) == null ? '–' : v.toFixed(d) + u;
+const dur = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h} h ${String(m).padStart(2,'0')}` : m ? `${m} min ${String(x).padStart(2,'0')}` : `${x} s`; };
+const clock = t => { const d = new Date(t); return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}); };
+const RESET = ['unknown','power-on','external pin','software restart','crash (panic)','interrupt watchdog','task watchdog','other watchdog','deep sleep','brownout (power dip)','SDIO'];
+const ALARMS = [
+  [0, 'Tank empty: irrigation blocked', true],
+  [1, 'Irrigation pump ran too long and was stopped', true],
+  [2, 'Soil moisture sensor failed', true],
+  [3, 'Tank or rain sensor failed', true],
+  [4, 'A firmware task stopped responding', true],
+  [5, 'Air or light sensor not responding', false],
+  [6, 'pH / NPK sensor not responding', false],
+  [7, 'Fill pump ran too long: is the mains water on?', true]];
+
+/* ------------------------------------------------------------ log */
+const logEl = $('log');
+function log(msg, cls = ''){
+  if (logEl.querySelector('.empty')) logEl.innerHTML = '';
+  const d = document.createElement('div');
+  d.innerHTML = `<time>${clock(Date.now())}</time><span class="${cls}"></span>`;
+  d.lastChild.textContent = msg;
+  logEl.prepend(d);
+  while (logEl.children.length > 80) logEl.lastChild.remove();
+}
+
+/* ------------------------------------------------------------ plants in the field */
+{
+  let g = '';
+  for (let i = 0; i < 6; i++){
+    const x = 672 + i * 38, y = 262;
+    g += `<path d="M${x} ${y} C${x} ${y-16} ${x-2} ${y-26} ${x} ${y-34}" stroke="#2f8f4e" stroke-width="3" fill="none" class="stem"/>
+          <path d="M${x} ${y-22} c-12 -2 -16 -10 -16 -16 c8 0 14 6 16 16Z M${x} ${y-28} c12 -2 15 -11 15 -17 c-8 1 -13 7 -15 17Z" fill="#3fae5f" class="leaf"/>`;
+  }
+  $('plants').innerHTML = g;
+}
+
+/* ------------------------------------------------------------ weather icon */
+function weather(raining, lux){
+  let s = '';
+  if (raining){
+    s = `<path d="M-46 0 a26 26 0 0 1 48 -14 a20 20 0 0 1 36 10 a16 16 0 0 1 -2 32 h-74 a18 18 0 0 1 -8 -28Z" fill="#9aa7b4"/>`;
+    for (let i = 0; i < 5; i++) s += `<line x1="${-36 + i * 16}" y1="36" x2="${-42 + i * 16}" y2="52" stroke="var(--water)" stroke-width="3" stroke-linecap="round"/>`;
+  } else if (lux != null && lux < 50){
+    s = `<path d="M10 -28 a30 30 0 1 0 22 46 a24 24 0 0 1 -22 -46Z" fill="#6c7a91"/>`;
+  } else {
+    const bright = lux == null ? 1 : Math.min(1, Math.max(.35, Math.log10(lux + 1) / 4.3));
+    s = `<circle r="22" fill="#fcc419" opacity="${bright}"/>`;
+    for (let i = 0; i < 8; i++){ const a = i * Math.PI / 4;
+      s += `<line x1="${Math.cos(a)*30}" y1="${Math.sin(a)*30}" x2="${Math.cos(a)*40}" y2="${Math.sin(a)*40}" stroke="#fcc419" stroke-width="4" stroke-linecap="round" opacity="${bright}"/>`; }
+    if (lux != null && lux < 2000) s += `<path d="M-6 18 a18 18 0 0 1 33 -9 a14 14 0 0 1 24 8 a11 11 0 0 1 -1 22 h-50 a12 12 0 0 1 -6 -21Z" fill="#c3cbd5"/>`;
+  }
+  $('weather').innerHTML = s;
+}
+
+/* ------------------------------------------------------------ render */
+function setPressed(seg, cmd){ seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cmd === cmd ? 'true' : 'false')); }
+function soilColor(p){
+  if (p == null) return '#8a5d36';
+  const t = Math.min(1, Math.max(0, p / 80));
+  const a = [176,132,81], b = [66,42,24];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')})`;
+}
+function render(){
+  const t = T || {};
+  const age = lastRx ? (Date.now() - lastRx) / 1000 : null;
+  // status chip
+  const chip = $('chip'); chip.className = 'chip';
+  let txt;
+  if (cfg.demo){ chip.classList.add('on'); txt = 'Demo'; }
+  else if (!brokerUp){ chip.classList.add('off'); txt = client ? 'Broker unreachable' : 'Not connected'; }
+  else if (online === false){ chip.classList.add('off'); txt = 'Controller offline'; }
+  else if (age == null){ chip.classList.add('stale'); txt = 'Waiting for data…'; }
+  else if (age > 35){ chip.classList.add('stale'); txt = `No data for ${dur(age)}`; }
+  else { chip.classList.add('on'); txt = `Online · ${Math.round(age)} s ago`; }
+  $('chipText').textContent = txt;
+
+  // alarms
+  const al = num(t.alarms) || 0, list = ALARMS.filter(a => al & (1 << a[0]));
+  const box = $('alarm');
+  box.classList.toggle('show', list.length > 0);
+  box.classList.toggle('crit', list.some(a => a[2]));
+  $('alarmList').innerHTML = list.map(a => `<li>${esc(a[1])}</li>`).join('');
+  $('btnAck').disabled = !!t.alarm_ack;
+  $('btnAck').textContent = t.alarm_ack ? 'Buzzer silenced' : 'Silence buzzer';
+
+  // mimic
+  const pump = !!t.pump, fill = !!t.fill, hasFill = 'fill' in t;
+  $('flowIrr').classList.toggle('on', pump); $('pumpIrr').classList.toggle('on', pump); $('drip').classList.toggle('on', pump);
+  $('flowFill').classList.toggle('on', fill); $('pumpFill').classList.toggle('on', fill);
+  $('mIrrTxt').textContent = pump ? `ON · ${dur(t.pump_run_s)}` : 'OFF';
+  $('mIrrTxt').style.fill = pump ? 'var(--green)' : 'var(--mute)';
+  $('mFillTxt').textContent = !hasFill ? 'not fitted' : fill ? `ON · ${dur(t.fill_run_s)}` : 'OFF';
+  $('mFillTxt').style.fill = fill ? 'var(--green)' : 'var(--mute)';
+  const tank = num(t.tank);
+  let lvl = tank == null ? 0.5 : tank >= 99.5 ? 0.92 : tank <= 0.5 ? 0.55 : tank / 100;
+  const wy = 358 - 236 * lvl;
+  $('tankWater').setAttribute('y', wy); $('tankWater').setAttribute('height', 360 - wy);
+  $('tankWave').setAttribute('d', `M322 ${wy} q19.5 -7 39 0 t39 0 t39 0 t39 0`);
+  const full = tank != null && tank >= 50;
+  $('topDot').setAttribute('fill', tank == null ? 'var(--mute)' : full ? 'var(--water)' : 'var(--amber)');
+  $('mTankTxt').textContent = tank == null ? 'sensor fault' : (tank === 0 || tank === 100) ? (full ? 'Full' : 'Below top') : `${tank.toFixed(0)} %`;
+  const soil = num(t.soil_moisture);
+  $('soilRect').setAttribute('fill', soilColor(soil));
+  $('mSoilTxt').textContent = soil == null ? 'sensor fault' : `${soil.toFixed(0)} % moisture`;
+  const dry = soil != null && soil < cfg.start;
+  document.querySelectorAll('#plants .leaf').forEach(l => l.setAttribute('fill', dry ? '#a3a84a' : '#3fae5f'));
+  weather(!!t.raining, num(t.lux));
+  $('mWxTxt').textContent = t.raining ? 'Raining' : num(t.lux) != null ? `${Math.round(t.lux)} lux` : '–';
+
+  // headline: one sentence on what the field is doing
+  let hl = '', sub = '', cls = '';
+  if (!T){ hl = cfg.demo ? 'Starting demo…' : 'Connecting…'; sub = 'Waiting for the first data from the controller'; }
+  else if (!cfg.demo && online === false){ hl = 'Controller offline'; sub = 'Last values shown below. Check the power and the Wi-Fi of the ESP32.'; cls = 'bad'; }
+  else if (soil == null){ hl = 'Soil sensor fault'; sub = 'Automatic watering is paused until the soil moisture reading comes back.'; cls = 'bad'; }
+  else if (pump){ hl = `Watering now · ${dur(t.pump_run_s)}`; sub = t.mode === 'auto' ? `Stops by itself above ${cfg.stop} % moisture (now ${soil.toFixed(0)} %).` : 'Manual watering: press Stop watering to end it.'; cls = 'run'; }
+  else if (dry && t.raining){ hl = 'Dry soil, but it is raining'; sub = 'Watering waits for the rain to stop.'; cls = 'dry'; }
+  else if (dry && num(t.cooldown_s)){ hl = 'Dry soil · pump cooling down'; sub = `Watering can start again in ${dur(t.cooldown_s)}.`; cls = 'dry'; }
+  else if (dry){ hl = 'Dry soil'; sub = t.mode === 'auto' ? 'Automatic watering starts at the next check.' : 'Manual mode: press Start watering, or switch to Automatic.'; cls = 'dry'; }
+  else { hl = `Soil OK · ${soil.toFixed(0)} % moisture`; sub = t.mode === 'auto' ? `Next watering when it drops below ${cfg.start} %.` : 'Manual mode: the controller will not water by itself.'; cls = 'wet'; }
+  if (T && fill) sub += ' Tank is filling.';
+  $('hl').textContent = hl; $('hlSub').textContent = sub; $('hlBox').className = 'headline ' + cls;
+
+  // controls
+  const mode = t.mode === 'manual' ? 'MANUAL' : t.mode === 'auto' ? 'AUTO' : '';
+  setPressed($('segMode'), mode);
+  $('irrState').innerHTML = mode ? `<b>${mode === 'AUTO' ? 'Automatic' : 'Manual'}</b> · pump ${pump ? 'on' : 'off'}` : '–';
+  const bp = $('btnPump');
+  bp.classList.toggle('stop', pump);
+  $('btnPumpTxt').textContent = pump ? 'Stop watering' : 'Start watering';
+  bp.disabled = !T;
+  const fm = t.fill_mode === 'auto' ? 'FILL_AUTO' : (t.fill_mode === 'manual' ? (fill ? 'FILL_ON' : 'FILL_OFF') : '');
+  setPressed($('segFill'), fm);
+  $('fillState').innerHTML = hasFill ? `<b>${t.fill_mode === 'auto' ? 'Automatic' : 'Manual'}</b> · pump ${fill ? 'on' : 'off'}` : 'not fitted';
+  $('segFill').querySelectorAll('button').forEach(b => b.disabled = !T || !hasFill);
+  $('segMode').querySelectorAll('button').forEach(b => b.disabled = !T);
+  $('mRun').textContent = pump ? dur(t.pump_run_s) : '–';
+  $('mCool').textContent = num(t.cooldown_s) ? dur(t.cooldown_s) : 'none';
+  $('mCount').textContent = fmt(num(t.irrigations), 0);
+
+  // tiles
+  $('tSoil').textContent = fmt(soil, 0, ' %');
+  $('tSoilBar').style.width = (soil == null ? 0 : Math.min(100, soil)) + '%';
+  $('tSoilBar').style.background = dry ? 'var(--amber)' : 'var(--water)';
+  $('tStart').style.left = cfg.start + '%'; $('tStop').style.left = cfg.stop + '%';
+  $('tSoilSub').textContent = soil == null ? 'sensor fault' : dry ? `dry: below the ${cfg.start} % start threshold` : soil >= cfg.stop ? `wet enough (stop at ${cfg.stop} %)` : `between start ${cfg.start} % and stop ${cfg.stop} %`;
+  $('tSoilT').textContent = fmt(num(t.soil_temp), 1, ' °C');
+  $('tAirT').textContent = fmt(num(t.air_temp), 1, ' °C');
+  $('tRh').textContent = fmt(num(t.air_rh), 0, ' %');
+  $('tLux').textContent = num(t.lux) == null ? '–' : t.lux >= 10000 ? (t.lux / 1000).toFixed(0) + 'k lx' : Math.round(t.lux) + ' lx';
+  $('tLuxSub').textContent = num(t.lux) == null ? 'photoresistor, approx.' : t.lux < 50 ? 'night or very dark' : t.lux < 2000 ? 'shade or cloudy' : 'full daylight';
+  $('tRain').textContent = num(t.rain) == null ? '–' : t.raining ? 'Raining' : 'Dry';
+  $('tRainSub').textContent = num(t.rain) == null ? 'rain plate' : `plate wetness ${t.rain.toFixed(0)} %`;
+
+  // system table
+  const rows = [
+    ['Uptime', num(t.uptime_s) != null ? dur(t.uptime_s) : '–'],
+    ['Last restart', num(t.reset_reason) != null ? (RESET[t.reset_reason] || 'code ' + t.reset_reason) : '–'],
+    ['Waterings since start', fmt(num(t.irrigations), 0)],
+    ['Tank fills since start', fmt(num(t.fills), 0)],
+    ['Free memory', num(t.free_heap) != null ? (t.free_heap / 1024).toFixed(0) + ' kB' : '–'],
+    ['Stalled tasks', num(t.stalled_tasks) ? String(t.stalled_tasks) : 'none'],
+    ['Raw soil / tank', `${fmt(num(t.soil_moisture_mv), 0, ' mV')} / ${fmt(num(t.tank_mv), 0, ' mV')}`]];
+  $('sysTable').innerHTML = rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
+}
+
+/* ------------------------------------------------------------ charts */
+function chart(el, series, opt){
+  const W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) return;
+  const now = Date.now(), t0 = now - rangeH * 3600e3;
+  const data = hist.filter(p => p[0] >= t0);
+  const L = 38, R = opt.right ? 40 : 12, Tp = 10, B = 26;
+  const x = t => L + (t - t0) / (now - t0) * (W - L - R);
+  let s = '';
+  // pump bands
+  if (opt.bands){
+    let start = null;
+    data.forEach((p, i) => {
+      if (p[8] && start == null) start = p[0];
+      if ((!p[8] || i === data.length - 1) && start != null){ const e = p[0];
+        s += `<rect x="${x(start)}" y="${Tp}" width="${Math.max(2, x(e) - x(start))}" height="${H - Tp - B}" fill="var(--green)" opacity=".18"/>`; start = null; }
+    });
+  }
+  const axis = (lo, hi, side) => {
+    let g = '';
+    for (let k = 0; k <= 4; k++){
+      const v = lo + (hi - lo) * k / 4, y = H - B - (H - Tp - B) * k / 4;
+      if (side === 'l') g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--rule)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(v)}</text>`;
+      else g += `<text x="${W - R + 6}" y="${y + 4}">${Math.round(v)}</text>`;
+    }
+    return g;
+  };
+  s += axis(opt.lo, opt.hi, 'l');
+  if (opt.right) s += axis(opt.right.lo, opt.right.hi, 'r');
+  // time ticks: 24 h clock, at least ~64 px apart
+  let step = rangeH <= 1 ? 15 : rangeH <= 6 ? 60 : 240;
+  while ((W - L - R) / (rangeH * 60 / step) < 64) step *= 2;
+  const first = Math.ceil(t0 / (step * 60e3)) * step * 60e3;
+  for (let t = first; t <= now; t += step * 60e3){
+    const d = new Date(t), lbl = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const xx = x(t), anchor = xx > W - R - 18 ? 'end' : 'middle';
+    s += `<text x="${xx}" y="${H - 6}" text-anchor="${anchor}">${lbl}</text>`;
+  }
+  (opt.lines || []).forEach(l => {
+    const y = H - B - (H - Tp - B) * (l.v - opt.lo) / (opt.hi - opt.lo);
+    s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${l.c}" stroke-dasharray="5 5" stroke-width="1.5"/><text x="${W - R - 4}" y="${y - 5}" text-anchor="end" style="fill:${l.c}">${l.t}</text>`;
+  });
+  series.forEach(se => {
+    const lo = se.axis === 'r' ? opt.right.lo : opt.lo, hi = se.axis === 'r' ? opt.right.hi : opt.hi;
+    let d = '', pen = false;
+    data.forEach((p, i) => {
+      const v = p[se.i];
+      const gap = i > 0 && p[0] - data[i - 1][0] > 5 * 60e3;
+      if (v == null || gap){ pen = false; if (v == null) return; }
+      const y = H - B - (H - Tp - B) * (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo);
+      d += (pen ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y.toFixed(1) + ' '; pen = true;
+    });
+    if (d) s += `<path d="${d}" fill="none" stroke="${se.c}" stroke-width="${se.w || 2.5}" stroke-linejoin="round" stroke-linecap="round" opacity="${se.o || 1}"/>`;
+  });
+  if (!data.length) s += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" style="font-size:14px">The curve builds up while this page stays open</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${s}</svg>`;
+}
+function drawCharts(){
+  chart($('chartSoil'), [{i:1, c:'var(--water)', w:3}], {lo:0, hi:100, bands:true,
+    lines:[{v:cfg.start, c:'var(--amber)', t:'start ' + cfg.start + ' %'}, {v:cfg.stop, c:'var(--green)', t:'stop ' + cfg.stop + ' %'}]});
+  const temps = hist.filter(p => p[0] >= Date.now() - rangeH * 3600e3).flatMap(p => [p[2], p[3]]).filter(v => v != null);
+  const tmin = temps.length ? Math.min(...temps) : 15, tmax = temps.length ? Math.max(...temps) : 35;
+  const tstep = [1, 2, 5, 10].find(k => k * 4 >= (tmax - tmin) + 2) || 10;
+  const lo = Math.floor((tmin - 1) / tstep) * tstep, hi = lo + 4 * tstep;
+  chart($('chartTemp'), [{i:4, c:'var(--water)', w:2, o:.55, axis:'r'}, {i:3, c:'var(--amber)'}, {i:2, c:'var(--soil)'}],
+    {lo, hi, right:{lo:0, hi:100}});
+}
+const roC = new ResizeObserver(() => drawCharts());
+roC.observe($('chartSoil')); roC.observe($('chartTemp'));
+
+/* ------------------------------------------------------------ history */
+function addHistory(t){
+  const now = Date.now(), last = hist[hist.length - 1];
+  const p = [now, num(t.soil_moisture), num(t.soil_temp), num(t.air_temp), num(t.air_rh), num(t.lux), num(t.tank), num(t.rain), t.pump ? 1 : 0, t.fill ? 1 : 0];
+  if (last && now - last[0] < 60e3){
+    // keep one point per minute, but never lose a pump switch
+    if (last[8] === p[8] && last[9] === p[9]){ hist[hist.length - 1] = [last[0], ...p.slice(1)]; return; }
+  }
+  hist.push(p);
+  const cut = now - 48 * 3600e3;
+  while (hist.length && hist[0][0] < cut) hist.shift();
+  store.set('irr-hist-' + cfg.base, hist);
+}
+
+/* ------------------------------------------------------------ incoming data */
+function onTelemetry(t){
+  const prev = T;
+  T = t; lastRx = Date.now();
+  if (prev){
+    if (!!prev.pump !== !!t.pump) log(t.pump ? `Irrigation pump started (${t.mode})` : 'Irrigation pump stopped', t.pump ? 'c' : '');
+    if (!!prev.fill !== !!t.fill) log(t.fill ? 'Fill pump started' : 'Fill pump stopped', t.fill ? 'c' : '');
+    if (prev.mode !== t.mode) log(`Irrigation mode: ${t.mode}`);
+    if (prev.fill_mode !== t.fill_mode && t.fill_mode) log(`Filling mode: ${t.fill_mode}`);
+    if ((prev.alarms || 0) !== (t.alarms || 0)){
+      ALARMS.forEach(a => { const was = (prev.alarms || 0) & (1 << a[0]), is = (t.alarms || 0) & (1 << a[0]);
+        if (is && !was) log('ALARM: ' + a[1], a[2] ? 'e' : 'w'); if (was && !is) log('Cleared: ' + a[1]); });
+    }
+    if (num(t.uptime_s) != null && num(prev.uptime_s) != null && t.uptime_s < prev.uptime_s) log(`Controller restarted (${RESET[t.reset_reason] || 'unknown'})`, 'w');
+  } else {
+    log('Connected to the controller', 'c');
+  }
+  // confirm pending commands
+  Object.keys(pending).forEach(c => { if (pending[c].check(t)){ clearPending(c, true); } });
+  addHistory(t);
+  render(); drawCharts();
+}
+
+/* ------------------------------------------------------------ commands */
+const EXPECT = {
+  AUTO: t => t.mode === 'auto', MANUAL: t => t.mode === 'manual',
+  PUMP_ON: t => !!t.pump, PUMP_OFF: t => !t.pump,
+  FILL_AUTO: t => t.fill_mode === 'auto', FILL_ON: t => !!t.fill, FILL_OFF: t => t.fill_mode === 'manual' && !t.fill,
+  ACK: t => !!t.alarm_ack};
+const LABEL = {AUTO:'Automatic mode', MANUAL:'Manual mode', PUMP_ON:'Start watering', PUMP_OFF:'Stop watering',
+  FILL_AUTO:'Automatic filling', FILL_ON:'Fill now', FILL_OFF:'Filling off', ACK:'Silence buzzer'};
+function btnFor(cmd){
+  if (cmd === 'PUMP_ON' || cmd === 'PUMP_OFF') return $('btnPump');
+  if (cmd === 'ACK') return $('btnAck');
+  return document.querySelector(`[data-cmd="${cmd}"]`);
+}
+function clearPending(cmd, ok){
+  const p = pending[cmd]; if (!p) return;
+  clearTimeout(p.timer); delete pending[cmd];
+  const b = btnFor(cmd); if (b) b.classList.remove('pending');
+  log(ok ? `${LABEL[cmd]}: done` : `${LABEL[cmd]}: no confirmation from the controller after 20 s`, ok ? '' : 'w');
+}
+function send(cmd){
+  if (cfg.demo){ demoCmd(cmd); }
+  else {
+    if (!client || !brokerUp){ log('Not connected to the broker: command not sent', 'e'); return; }
+    client.publish(cfg.base + '/cmd', cmd, {qos:1, retain:false});
+  }
+  log(`Sent: ${LABEL[cmd]}`, 'c');
+  if (pending[cmd]) clearPending(cmd, false);
+  const b = btnFor(cmd); if (b) b.classList.add('pending');
+  pending[cmd] = {check: EXPECT[cmd], timer: setTimeout(() => clearPending(cmd, false), 20000)};
+}
+document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () => send(b.dataset.cmd)));
+$('btnPump').addEventListener('click', () => send(T && T.pump ? 'PUMP_OFF' : 'PUMP_ON'));
+$('btnAck').addEventListener('click', () => send('ACK'));
+$('range').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+  rangeH = +b.dataset.h; $('range').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false')); drawCharts(); });
+
+/* ------------------------------------------------------------ MQTT */
+function connect(){
+  if (client){ try{ client.end(true); }catch(e){} client = null; }
+  brokerUp = false; online = null;
+  stopDemo();
+  if (cfg.demo){ startDemo(); render(); return; }
+  if (typeof mqtt === 'undefined'){ log('The MQTT library could not load: check the internet connection, then reload', 'e'); render(); return; }
+  const id = 'irrig-dash-' + Math.random().toString(16).slice(2, 8);
+  const opts = {clientId:id, clean:true, reconnectPeriod:4000, connectTimeout:10000, keepalive:30};
+  if (cfg.user){ opts.username = cfg.user; opts.password = cfg.pass; }
+  log(`Connecting to ${cfg.url} …`);
+  try { client = mqtt.connect(cfg.url, opts); }
+  catch(e){ log('Bad broker address: ' + e.message, 'e'); render(); return; }
+  client.on('connect', () => {
+    brokerUp = true; log('Broker connected', 'c');
+    client.subscribe([cfg.base + '/telemetry', cfg.base + '/status'], {qos:1});
+    render();
+  });
+  client.on('reconnect', () => { brokerUp = false; render(); });
+  client.on('close', () => { if (brokerUp) log('Broker connection lost, retrying…', 'w'); brokerUp = false; render(); });
+  client.on('error', e => log('Broker error: ' + (e && e.message || e), 'e'));
+  client.on('message', (topic, payload) => {
+    const s = payload.toString();
+    if (topic === cfg.base + '/status'){
+      const was = online; online = s.trim() === 'online';
+      if (was !== null && was !== online) log(online ? 'Controller back online' : 'Controller went offline', online ? 'c' : 'e');
+      else if (was === null && !online) log('Controller is offline', 'e');
+      render(); return;
+    }
+    try { onTelemetry(JSON.parse(s)); } catch(e){ log('Unreadable telemetry received', 'w'); }
+  });
+  render();
+}
+
+/* ------------------------------------------------------------ demo mode */
+let demoTimer = null, D = null;
+function startDemo(){
+  const now = Date.now();
+  if (!hist.length || hist[hist.length - 1][0] < now - 3600e3){
+    // seed 6 h of plausible history
+    hist = []; let soil = 52, pump = 0;
+    for (let k = 360; k > 0; k--){
+      const t = now - k * 60e3, h = new Date(t).getHours() + new Date(t).getMinutes() / 60;
+      const air = 24 + 7 * Math.sin((h - 9) / 24 * 2 * Math.PI);
+      soil += pump ? 1.6 : -0.09 - Math.max(0, air - 26) * 0.02;
+      if (soil < 30) pump = 1; if (soil > 45) pump = 0;
+      const lux = Math.max(0, 30000 * Math.sin((h - 6) / 12 * Math.PI));
+      hist.push([t, +soil.toFixed(1), +(air - 3).toFixed(1), +air.toFixed(1), +(78 - (air - 24) * 3).toFixed(0), Math.round(lux), 100, 0, pump, 0]);
+    }
+  }
+  const last = hist[hist.length - 1];
+  D = {soil_moisture:last[1], soil_moisture_mv:2300, soil_temp:last[2], air_temp:last[3], air_rh:last[4], lux:last[5] || 367, tank:100, tank_mv:1850,
+       rain:0, raining:0, mode:'auto', pump:last[8], pump_run_s:0, cooldown_s:0, irrigations:3, fill_mode:'auto', fill:0, fill_run_s:0,
+       fill_cooldown_s:0, fills:1, alarms:0, alarm_ack:0, stalled_tasks:0, reset_reason:1, uptime_s:21600, free_heap:186000};
+  online = true;
+  demoTimer = setInterval(demoTick, 3000);
+  $('demoNote').classList.add('show');
+  demoTick();
+}
+function stopDemo(){ if (demoTimer){ clearInterval(demoTimer); demoTimer = null; } $('demoNote').classList.remove('show'); }
+function demoTick(){
+  const d = D; d.uptime_s += 3;
+  if (d.pump){ d.soil_moisture += 0.8; d.pump_run_s += 3; d.tank = d.tank === 100 && Math.random() < .08 ? 0 : d.tank; }
+  else d.soil_moisture -= 0.05;
+  if (d.fill){ d.fill_run_s += 3; if (Math.random() < .15){ d.tank = 100; } }
+  if (d.mode === 'auto'){
+    if (!d.pump && d.soil_moisture < cfg.start){ d.pump = 1; d.pump_run_s = 0; d.irrigations++; }
+    if (d.pump && d.soil_moisture > cfg.stop){ d.pump = 0; d.pump_run_s = 0; }
+  }
+  if (d.fill_mode === 'auto'){
+    if (!d.fill && d.tank < 50){ d.fill = 1; d.fill_run_s = 0; d.fills++; }
+    if (d.fill && d.tank >= 50){ d.fill = 0; d.fill_run_s = 0; }
+  }
+  d.air_temp = +(d.air_temp + (Math.random() - .5) * .1).toFixed(1);
+  d.soil_temp = +(d.soil_temp + (Math.random() - .5) * .05).toFixed(1);
+  d.soil_moisture = +Math.max(5, Math.min(90, d.soil_moisture)).toFixed(1);
+  onTelemetry(Object.assign({}, d));
+}
+function demoCmd(c){
+  const d = D; if (!d) return;
+  if (c === 'AUTO'){ d.mode = 'auto'; d.fill_mode = 'auto'; }
+  if (c === 'MANUAL') d.mode = 'manual';
+  if (c === 'PUMP_ON'){ d.mode = 'manual'; if (!d.pump){ d.pump = 1; d.pump_run_s = 0; d.irrigations++; } }
+  if (c === 'PUMP_OFF'){ d.mode = 'manual'; d.pump = 0; d.pump_run_s = 0; }
+  if (c === 'FILL_AUTO') d.fill_mode = 'auto';
+  if (c === 'FILL_ON'){ d.fill_mode = 'manual'; if (d.tank < 50){ d.fill = 1; d.fill_run_s = 0; d.fills++; } else log('Tank already full: the controller refuses to fill', 'w'); }
+  if (c === 'FILL_OFF'){ d.fill_mode = 'manual'; d.fill = 0; }
+  if (c === 'ACK') d.alarm_ack = 1;
+  setTimeout(() => onTelemetry(Object.assign({}, d)), 700);
+}
+
+/* ------------------------------------------------------------ settings dialog */
+const dlg = $('dlg');
+function applyName(){ $('title').textContent = (cfg.name || 'Field 1') + ' · Irrigation'; document.title = (cfg.name || 'Field 1') + ' irrigation'; }
+$('btnSettings').addEventListener('click', () => {
+  $('sUrl').value = cfg.url; $('sBase').value = cfg.base; $('sUser').value = cfg.user; $('sPass').value = cfg.pass;
+  $('sStart').value = cfg.start; $('sStop').value = cfg.stop; $('sName').value = cfg.name; $('sDemo').checked = cfg.demo;
+  if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+});
+$('frm').addEventListener('submit', e => {
+  const btn = e.submitter;
+  if (!btn || btn.value !== 'save') return;
+  const oldBase = cfg.base;
+  cfg = {url:$('sUrl').value.trim() || DEF.url, base:$('sBase').value.trim().replace(/\/+$/, '') || DEF.base,
+         user:$('sUser').value.trim(), pass:$('sPass').value, start:+$('sStart').value || DEF.start, stop:+$('sStop').value || DEF.stop,
+         name:$('sName').value.trim() || DEF.name, demo:$('sDemo').checked};
+  store.set('irr-cfg', cfg);
+  if (cfg.base !== oldBase){ hist = store.get('irr-hist-' + cfg.base, []); }
+  T = null; lastRx = 0;
+  applyName(); connect(); drawCharts();
+});
+$('btnClear').addEventListener('click', () => { hist = []; store.set('irr-hist-' + cfg.base, hist); drawCharts(); log('History cleared'); });
+
+/* ------------------------------------------------------------ go */
+applyName();
+weather(false, null);
+{ const sc = document.querySelector('.mscroll'); if (sc) sc.scrollLeft = sc.scrollWidth; }   /* phones: show tank, pump and field first */
+render(); drawCharts();
+connect();
+setInterval(render, 1000);
+setInterval(drawCharts, 60000);
+}
+</script>
+</body>
+</html>
